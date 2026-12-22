@@ -1,64 +1,29 @@
-# Configuración de Google Drive y Health Connect / Google Fit
+# Conexión con Google Drive, Health Connect y Gemini IA (v1.1.0)
 
-KineFuerza funciona **100% offline por defecto** sin requerir cuenta de Google. Todos tus entrenamientos, ediciones de rutinas, check-ins de dolor/fatiga y progreso se guardan en el almacenamiento local de tu teléfono Android.
+## Opción 1 (Recomendada en el APK Android): 1 Toque, sin configurar nada
 
-Si deseas activar la sincronización opcional en la nube (respaldo en Google Drive y registro de sesiones en Health Connect / Google Fit), sigue estos pasos:
+A partir de **v1.1.0**, ya **no necesitas** crear un proyecto en Google Cloud ni copiar tokens OAuth para usar tu cuenta de Google en el teléfono:
 
----
-
-## 1. Crear proyecto en Google Cloud Console
-
-1. Entra a [https://console.cloud.google.com/](https://console.cloud.google.com/) e inicia sesión con tu cuenta de Google.
-2. Crea un proyecto nuevo (por ejemplo, `KineFuerza Personal`).
-3. Ve a **APIs y servicios → Biblioteca** y habilita:
-   - **Google Drive API** (para respaldo/restauración privada en `appDataFolder`).
-   - **Fitness API** (opcional, si usas el respaldo REST además de Health Connect nativo).
-
-## 2. Configurar pantalla de consentimiento OAuth
-
-1. En **APIs y servicios → Pantalla de consentimiento de OAuth**, elige tipo **Externo**.
-2. Agrega tu correo como **usuario de prueba** (Test User).
-3. Añade los siguientes permisos (scopes):
-   - `https://www.googleapis.com/auth/drive.appdata`
-   - `https://www.googleapis.com/auth/fitness.activity.write` (opcional)
-
-## 3. Obtener huella SHA-1 del APK en Windows
-
-Desde PowerShell en tu PC:
-
-```powershell
-& "C:\Program Files\Android\Android Studio\jbr\bin\keytool.exe" -list -v `
-  -keystore "$env:USERPROFILE\.android\debug.keystore" `
-  -alias androiddebugkey -storepass android -keypass android
-```
-
-Copia el valor `SHA1` que aparece en pantalla.
-
-## 4. Crear ID de cliente OAuth 2.0 (Android)
-
-1. Ve a **APIs y servicios → Credenciales → Crear credenciales → ID de cliente OAuth**.
-2. Tipo de aplicación: **Android**.
-3. Nombre del paquete: `com.kinefuerza.rehab`
-4. Huella digital SHA-1: pega el valor obtenido en el paso 3.
-5. Copia el **Client ID** generado.
-
-## 5. Activar en KineFuerza
-
-1. Abre la app → pestaña **Evolución**.
-2. En **Google Drive y Health Connect**, pulsa **Configurar credenciales Google OAuth**.
-3. Ingresa tu correo (solo etiqueta local), tu `Client ID` y el token OAuth obtenido.
-4. Pulsa **Guardar en dispositivo**.
-
-> **Seguridad:** Tu token OAuth nunca se incluye en las exportaciones JSON locales ni se envía a servidores de terceros.
+1. Abre **KineFuerza → Evolución**.
+2. Pulsa **Elegir cuenta de Google del teléfono** (se abre el selector nativo de Android).
+3. Pulsa **Guardar en Drive** y selecciona la carpeta de **Google Drive** en el selector del sistema.
+4. Deja activado **Auto-respaldar al terminar cada rutina**: el archivo `kinefuerza_respaldo.json` se actualizará automáticamente al finalizar tus sesiones.
+5. Para **Health Connect**, asegúrate de tenerlo activo (viene integrado en Android 14+ o gratis en Play Store en Android 10–13).
 
 ---
 
-## 6. Health Connect en Android
+## Opción 2 (Opcional): Potenciar el Coach con Gemini 2.5 Flash
 
-El APK incluye un puente nativo (`HealthConnectBridge`) que detecta si **Health Connect** (`com.google.android.apps.healthdata`) está instalado en tu teléfono Android (nativo en Android 14+ o disponible gratis en Play Store para Android 10–13). Desde el botón **Sincronizar Health Connect / Google Fit** podrás vincular tus sesiones registradas.
+El Coach Local ya funciona 100% sin internet y conoce tu calendario y lesiones. Si además quieres conversación libre más avanzada:
+
+1. Entra a [https://aistudio.google.com/apikey](https://aistudio.google.com/apikey) y crea una API key gratuita.
+2. En **KineFuerza → Coach IA**, pulsa **Potenciar con Gemini**.
+3. Pega tu clave y activa **Usar Gemini cuando haya internet**.
+
+> **Privacidad:** Tu clave de Gemini se guarda solo en tu teléfono y **nunca** se incluye al exportar o respaldar JSON en Google Drive.
 
 ---
 
-## 7. Alternativa sin OAuth: Respaldo JSON manual
+## Opción 3 (Avanzada): Web OAuth / Google Cloud Console
 
-En **Evolución** tienes los botones **Exportar JSON** e **Importar JSON**, con los que puedes guardar un archivo en Google Drive manualmente o compartirlo con tu fisioterapeuta sin configurar Google Cloud.
+Solo necesaria si compilas para navegador web sin el puente nativo Android. En la pestaña **Evolución**, despliega **Opciones avanzadas (Web OAuth / Google Cloud)** y usa un token OAuth con el scope `https://www.googleapis.com/auth/drive.appdata`.

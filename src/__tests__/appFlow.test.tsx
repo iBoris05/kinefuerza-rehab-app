@@ -3,25 +3,29 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { App } from '../App';
 
-describe('KineFuerza Mobile UI End-to-End Flow', () => {
+describe('KineFuerza v1.1.0 Mobile UI End-to-End Flow', () => {
   beforeEach(() => {
     window.localStorage.clear();
   });
 
-  it('switches between Home and Gym, runs a guided workout with rest timer, and queries offline assistant', async () => {
+  it('opens daily Plan/Calendar, navigates Casa/Gym routines, runs guided workout, and uses smart Coach IA', async () => {
     const user = userEvent.setup();
     render(<App />);
 
-    // Home section renders
+    // Plan tab renders first with multi-week calendar & reminders
+    expect(screen.getByText(/Ruta de 8\+ semanas/i)).toBeInTheDocument();
+    expect(screen.getByText(/Recordatorios diarios/i)).toBeInTheDocument();
+
+    // Go to Rutinas tab
+    await user.click(screen.getByRole('button', { name: /^Rutinas$/i }));
     expect(screen.getByText('Recuperar base en casa')).toBeInTheDocument();
-    expect(screen.getByText(/Casa 1 · Base Articular/i)).toBeInTheDocument();
 
     // Switch to Gym tab and verify Gym routines render
     await user.click(screen.getByRole('tab', { name: /Gym/i }));
     expect(screen.getByText('Transición segura al gym')).toBeInTheDocument();
     expect(screen.getByText(/Gym A · Pierna y Cadera Guiada/i)).toBeInTheDocument();
 
-    // Switch back to Home and start Casa 1
+    // Switch back to Home and start first routine (Movilidad 10m or Casa 1)
     await user.click(screen.getByRole('tab', { name: /En Casa/i }));
     await user.click(screen.getAllByRole('button', { name: /Iniciar sesión/i })[0]);
 
@@ -29,16 +33,16 @@ describe('KineFuerza Mobile UI End-to-End Flow', () => {
     expect(screen.getByText(/Check-in previo/i)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Comenzar entrenamiento guiado/i }));
 
-    // Active guided workout set screen (unilateral Short Foot)
+    // Active guided workout set screen
     expect(screen.getByText(/DERECHO \(Prioridad\)/i)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Completar serie 1 de 3/i }));
+    await user.click(screen.getByRole('button', { name: /Completar serie 1 de/i }));
 
     // Rest timer appears automatically
     expect(screen.getByText(/Descanso entre series/i)).toBeInTheDocument();
 
-    // Open offline assistant tab and ask about nerve pain
-    await user.click(screen.getByRole('button', { name: /^Asistente$/i }));
-    await user.click(screen.getByRole('button', { name: /nervio al bajar/i }));
-    expect(screen.getByText(/Alerta de protección neural y lumbar/i)).toBeInTheDocument();
+    // Open Coach IA tab and ask smart contextual question
+    await user.click(screen.getByRole('button', { name: /^Coach IA$/i }));
+    await user.click(screen.getByRole('button', { name: /Qué me toca hacer hoy/i }));
+    expect(await screen.findByText(/Avance semanal/i)).toBeInTheDocument();
   });
 });

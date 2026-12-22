@@ -1,16 +1,23 @@
 import { cloneDefaultRoutines } from '../data/defaultRoutines';
+import { addDaysToKey, createDefaultCalendarConfig, toLocalDateKey } from './calendarEngine';
+import { createDefaultReminderConfig } from './reminderService';
+import { createDefaultAiCoachConfig } from './smartCoachEngine';
 import type {
   ActiveWorkoutDraft,
+  AiCoachConfig,
   AppDatabase,
+  CalendarConfig,
+  CalendarDayOverride,
   Exercise,
   GoogleSyncConfig,
+  ReminderConfig,
   Routine,
   RoutineExerciseItem,
   WorkoutSession,
 } from '../types/rehab';
 
 export const STORAGE_KEY = 'kinefuerza_rehab_db_v1';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 export interface StorageAdapter {
   getItem(key: string): string | null;
@@ -34,6 +41,13 @@ function getDefaultStorage(): StorageAdapter {
   };
 }
 
+function ensureDefaultRoutinesPresent(routines: Routine[]): Routine[] {
+  const defaults = cloneDefaultRoutines();
+  const existingIds = new Set(routines.map((r) => r.id));
+  const missing = defaults.filter((d) => !existingIds.has(d.id));
+  return [...missing, ...routines];
+}
+
 export function createInitialDatabase(): AppDatabase {
   return {
     version: DB_VERSION,
@@ -48,7 +62,14 @@ export function createInitialDatabase(): AppDatabase {
       lastDriveBackupAt: null,
       lastHealthSyncAt: null,
       driveFileId: null,
+      nativeDriveLinked: false,
+      nativeDriveUri: null,
+      autoBackupDrive: true,
+      authMethod: 'none',
     },
+    calendarConfig: createDefaultCalendarConfig(),
+    reminderConfig: createDefaultReminderConfig(),
+    aiCoachConfig: createDefaultAiCoachConfig(),
     disclaimerAcceptedAt: null,
   };
 }
@@ -60,11 +81,15 @@ export function loadDatabase(storage: StorageAdapter = getDefaultStorage()): App
     const parsed = JSON.parse(raw) as Partial<AppDatabase>;
     if (!parsed || typeof parsed !== 'object') return createInitialDatabase();
 
+    const defaultCal = createDefaultCalendarConfig();
+    const defaultRem = createDefaultReminderConfig();
+    const defaultCoach = createDefaultAiCoachConfig();
+
     return {
       version: DB_VERSION,
       routines:
         Array.isArray(parsed.routines) && parsed.routines.length > 0
-          ? parsed.routines
+          ? ensureDefaultRoutinesPresent(parsed.routines)
           : cloneDefaultRoutines(),
       customExercises: Array.isArray(parsed.customExercises) ? parsed.customExercises : [],
       sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
@@ -76,6 +101,44 @@ export function loadDatabase(storage: StorageAdapter = getDefaultStorage()): App
         lastDriveBackupAt: parsed.googleSyncConfig?.lastDriveBackupAt ?? null,
         lastHealthSyncAt: parsed.googleSyncConfig?.lastHealthSyncAt ?? null,
         driveFileId: parsed.googleSyncConfig?.driveFileId ?? null,
+        nativeDriveLinked: Boolean(parsed.googleSyncConfig?.nativeDriveLinked),
+        nativeDriveUri: parsed.googleSyncConfig?.nativeDriveUri ?? null,
+        autoBackupDrive: parsed.googleSyncConfig?.autoBackupDrive ?? true,
+        authMethod: parsed.googleSyncConfig?.authMethod ?? 'none',
+      },
+      calendarConfig: {
+        startDate: parsed.calendarConfig?.startDate ?? defaultCal.startDate,
+        trainingDays:
+          Array.isArray(parsed.calendarConfig?.trainingDays) &&
+          parsed.calendarConfig.trainingDays.length > 0
+            ? parsed.calendarConfig.trainingDays
+            : defaultCal.trainingDays,
+        includeMobilityDays: parsed.calendarConfig?.includeMobilityDays ?? true,
+        trackMode: parsed.calendarConfig?.trackMode ?? 'auto_progresivo',
+        dayOverrides: parsed.calendarConfig?.dayOverrides ?? {},
+      },
+      reminderConfig: {
+        enabled: parsed.reminderConfig?.enabled ?? defaultRem.enabled,
+        workoutTime: parsed.reminderConfig?.workoutTime ?? defaultRem.workoutTime,
+        daysOfWeek:
+          Array.isArray(parsed.reminderConfig?.daysOfWeek) &&
+          parsed.reminderConfig.daysOfWeek.length > 0
+            ? parsed.reminderConfig.daysOfWeek
+            : defaultRem.daysOfWeek,
+        postureEnabled: parsed.reminderConfig?.postureEnabled ?? defaultRem.postureEnabled,
+        postureTime: parsed.reminderConfig?.postureTime ?? defaultRem.postureTime,
+        permissionGranted: parsed.reminderConfig?.permissionGranted ?? false,
+      },
+      aiCoachConfig: {
+        geminiApiKey: parsed.aiCoachConfig?.geminiApiKey ?? '',
+        preferGemini: Boolean(parsed.aiCoachConfig?.preferGemini),
+        model: parsed.aiCoachConfig?.model ?? 'gemini-2.5-flash',
+        memory: parsed.aiCoachConfig?.memory ?? defaultCoach.memory,
+        chatHistory:
+          Array.isArray(parsed.aiCoachConfig?.chatHistory) &&
+          parsed.aiCoachConfig.chatHistory.length > 0
+            ? parsed.aiCoachConfig.chatHistory
+            : defaultCoach.chatHistory,
       },
       disclaimerAcceptedAt: parsed.disclaimerAcceptedAt ?? null,
     };
@@ -113,6 +176,26 @@ export function updateRoutineItem(
           : item
       );
       return { ...routine, items };
+    }),
+  };
+}
+
+export function swapExerciseInRoutine(
+  db: AppDatabase,
+  routineId: string,
+  fromExerciseId: string,
+  toExerciseId: string
+): AppDatabase {
+  return {
+    ...db,
+    routines: db.routines.map((routine) => {
+      if (routine.id !== routineId) return routine;
+      return {
+        ...routine,
+        items: routine.items.map((it) =>
+          it.exerciseId === fromExerciseId ? { ...it, exerciseId: toExerciseId } : it
+        ),
+      };
     }),
   };
 }
@@ -176,17 +259,6 @@ export function removeExerciseFromRoutine(
   };
 }
 
-export function updateRoutineMeta(
-  db: AppDatabase,
-  routineId: string,
-  patch: Partial<Pick<Routine, 'title' | 'subtitle' | 'focusSummary'>>
-): AppDatabase {
-  return {
-    ...db,
-    routines: db.routines.map((r) => (r.id === routineId ? { ...r, ...patch } : r)),
-  };
-}
-
 export function resetRoutinesToDefault(db: AppDatabase): AppDatabase {
   return {
     ...db,
@@ -222,13 +294,113 @@ export function updateGoogleSyncConfig(
   };
 }
 
+export function updateCalendarConfig(
+  db: AppDatabase,
+  patch: Partial<CalendarConfig>
+): AppDatabase {
+  return {
+    ...db,
+    calendarConfig: {
+      ...db.calendarConfig,
+      ...patch,
+    },
+  };
+}
+
+export function setCalendarDayOverride(
+  db: AppDatabase,
+  dateKey: string,
+  override: CalendarDayOverride | null
+): AppDatabase {
+  const next = { ...db.calendarConfig.dayOverrides };
+  if (override === null) {
+    delete next[dateKey];
+  } else {
+    next[dateKey] = override;
+  }
+  return {
+    ...db,
+    calendarConfig: {
+      ...db.calendarConfig,
+      dayOverrides: next,
+    },
+  };
+}
+
+export function postponeTodayPlan(
+  db: AppDatabase,
+  todayRoutineId: string | null,
+  todayKey: string = toLocalDateKey(new Date())
+): AppDatabase {
+  const tomorrowKey = addDaysToKey(todayKey, 1);
+  const nextOverrides = { ...db.calendarConfig.dayOverrides };
+  nextOverrides[todayKey] = {
+    type: 'postponed',
+    note: 'Movida a mañana sin perder tu progreso semanal.',
+  };
+  if (todayRoutineId) {
+    nextOverrides[tomorrowKey] = {
+      type: 'routine',
+      routineId: todayRoutineId,
+      note: 'Reprogramada desde ayer.',
+    };
+  }
+  return {
+    ...db,
+    calendarConfig: {
+      ...db.calendarConfig,
+      dayOverrides: nextOverrides,
+    },
+  };
+}
+
+export function switchTodayToMobility(
+  db: AppDatabase,
+  todayKey: string = toLocalDateKey(new Date())
+): AppDatabase {
+  return setCalendarDayOverride(db, todayKey, {
+    type: 'mobility',
+    note: 'Descarga suave elegida para cuidar rodilla y lumbar hoy.',
+  });
+}
+
+export function updateReminderConfig(
+  db: AppDatabase,
+  patch: Partial<ReminderConfig>
+): AppDatabase {
+  return {
+    ...db,
+    reminderConfig: {
+      ...db.reminderConfig,
+      ...patch,
+    },
+  };
+}
+
+export function updateAiCoachConfig(
+  db: AppDatabase,
+  patch: Partial<AiCoachConfig>
+): AppDatabase {
+  return {
+    ...db,
+    aiCoachConfig: {
+      ...db.aiCoachConfig,
+      ...patch,
+    },
+  };
+}
+
 export function exportDatabaseJson(db: AppDatabase): string {
-  // Never export raw accessToken in portable JSON backups
+  // Never export raw accessToken or Gemini API key in portable JSON backups
   const sanitized: AppDatabase = {
     ...db,
     googleSyncConfig: {
       ...db.googleSyncConfig,
       accessToken: null,
+    },
+    aiCoachConfig: {
+      ...db.aiCoachConfig,
+      geminiApiKey: '',
     },
   };
   return JSON.stringify(sanitized, null, 2);
@@ -239,19 +411,30 @@ export function importDatabaseJson(json: string): AppDatabase {
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.routines)) {
     throw new Error('El archivo de respaldo no tiene un formato válido de KineFuerza.');
   }
+  const base = createInitialDatabase();
   return {
     version: DB_VERSION,
-    routines: parsed.routines,
+    routines: ensureDefaultRoutinesPresent(parsed.routines),
     customExercises: Array.isArray(parsed.customExercises) ? parsed.customExercises : [],
     sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
     activeDraft: parsed.activeDraft ?? null,
     googleSyncConfig: {
-      clientId: parsed.googleSyncConfig?.clientId ?? '',
-      connectedEmail: parsed.googleSyncConfig?.connectedEmail ?? null,
+      ...base.googleSyncConfig,
+      ...parsed.googleSyncConfig,
       accessToken: null,
-      lastDriveBackupAt: parsed.googleSyncConfig?.lastDriveBackupAt ?? null,
-      lastHealthSyncAt: parsed.googleSyncConfig?.lastHealthSyncAt ?? null,
-      driveFileId: parsed.googleSyncConfig?.driveFileId ?? null,
+    },
+    calendarConfig: {
+      ...base.calendarConfig,
+      ...parsed.calendarConfig,
+    },
+    reminderConfig: {
+      ...base.reminderConfig,
+      ...parsed.reminderConfig,
+    },
+    aiCoachConfig: {
+      ...base.aiCoachConfig,
+      ...parsed.aiCoachConfig,
+      geminiApiKey: '',
     },
     disclaimerAcceptedAt: parsed.disclaimerAcceptedAt ?? null,
   };

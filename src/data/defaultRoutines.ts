@@ -1,6 +1,23 @@
 import type { Routine } from '../types/rehab';
 
+export const MOBILITY_ROUTINE_ID = 'casa_movilidad_10m';
+
 export const DEFAULT_ROUTINES: Routine[] = [
+  {
+    id: MOBILITY_ROUTINE_ID,
+    title: 'Movilidad y Descompresión · 10 min',
+    subtitle: 'Recuperación activa suave para días intermedios o de mucha fatiga.',
+    environment: 'casa',
+    phaseOrder: 0,
+    estimatedMinutes: 10,
+    focusSummary: 'Cero impacto articular y cero flexión lumbar agresiva.',
+    items: [
+      { exerciseId: 'short_foot', sets: 2, repsOrSec: 15, restSec: 30 },
+      { exerciseId: 'glute_bridge', sets: 2, repsOrSec: 10, restSec: 40 },
+      { exerciseId: 'bird_dog', sets: 2, repsOrSec: 6, restSec: 40 },
+      { exerciseId: 'band_pull_apart', sets: 2, repsOrSec: 12, restSec: 30 },
+    ],
+  },
   {
     id: 'casa_fase_1',
     title: 'Casa 1 · Base Articular y Pisada',

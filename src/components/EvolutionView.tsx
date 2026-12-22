@@ -8,12 +8,15 @@ import {
   HardDriveDownload,
   HeartPulse,
   ShieldCheck,
+  Unlink,
   Upload,
+  UserCheck,
 } from 'lucide-react';
 import { generatePhysioReport } from '../services/checkInEngine';
 import {
-  backupToGoogleDrive,
-  restoreFromGoogleDrive,
+  connectGoogleOneTap,
+  restoreBackupOneTap,
+  saveBackupOneTap,
   syncWorkoutToHealth,
 } from '../services/googleSyncService';
 import { exportDatabaseJson, importDatabaseJson } from '../services/storageService';
@@ -35,7 +38,6 @@ export function EvolutionView({
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showReport, setShowReport] = useState(false);
-  const [showOAuthConfig, setShowOAuthConfig] = useState(false);
   const [tokenInput, setTokenInput] = useState(db.googleSyncConfig.accessToken ?? '');
   const [clientIdInput, setClientIdInput] = useState(db.googleSyncConfig.clientId ?? '');
   const [emailInput, setEmailInput] = useState(db.googleSyncConfig.connectedEmail ?? '');
@@ -43,23 +45,40 @@ export function EvolutionView({
   const recentSessions = [...db.sessions].slice(-7);
   const reportText = generatePhysioReport(db.sessions, readiness);
 
-  const handleSaveGoogleConfig = () => {
-    onUpdateGoogleConfig({
-      clientId: clientIdInput.trim(),
-      connectedEmail: emailInput.trim() || null,
-      accessToken: tokenInput.trim() || null,
-    });
-    setSyncMessage('Credenciales locales actualizadas (no se suben a ningún servidor externo).');
-    setShowOAuthConfig(false);
+  const handleOneTapGoogle = async () => {
+    setBusy(true);
+    const res = await connectGoogleOneTap();
+    setSyncMessage(res.message);
+    if (res.connected && res.email) {
+      onUpdateGoogleConfig({
+        connectedEmail: res.email,
+        authMethod: res.authMethod,
+      });
+      setEmailInput(res.email);
+    }
+    setBusy(false);
   };
 
-  const handleBackupDrive = async () => {
+  const handleUnlink = () => {
+    onUpdateGoogleConfig({
+      connectedEmail: null,
+      accessToken: null,
+      nativeDriveLinked: false,
+      nativeDriveUri: null,
+      authMethod: 'none',
+    });
+    setSyncMessage('Cuenta desvinculada. Tu historial local sigue intacto en el teléfono.');
+  };
+
+  const handleBackupDrive = async (forcePicker = false) => {
     setBusy(true);
-    const res = await backupToGoogleDrive(db, db.googleSyncConfig.accessToken ?? '');
+    const res = await saveBackupOneTap(db, forcePicker);
     setSyncMessage(res.message);
     if (res.success) {
       onUpdateGoogleConfig({
         lastDriveBackupAt: res.timestamp,
+        nativeDriveLinked: Boolean(res.uri || db.googleSyncConfig.nativeDriveLinked),
+        nativeDriveUri: res.uri ?? db.googleSyncConfig.nativeDriveUri,
         driveFileId: res.fileId ?? db.googleSyncConfig.driveFileId,
       });
     }
@@ -68,7 +87,7 @@ export function EvolutionView({
 
   const handleRestoreDrive = async () => {
     setBusy(true);
-    const res = await restoreFromGoogleDrive(db.googleSyncConfig.accessToken ?? '');
+    const res = await restoreBackupOneTap(db);
     setSyncMessage(res.message);
     if (res.success && res.restoredDatabase) {
       onRestoreDatabase(res.restoredDatabase);
@@ -89,6 +108,16 @@ export function EvolutionView({
       onUpdateGoogleConfig({ lastHealthSyncAt: res.timestamp });
     }
     setBusy(false);
+  };
+
+  const handleSaveAdvancedOAuth = () => {
+    onUpdateGoogleConfig({
+      clientId: clientIdInput.trim(),
+      connectedEmail: emailInput.trim() || null,
+      accessToken: tokenInput.trim() || null,
+      authMethod: tokenInput.trim() ? 'oauth_web' : db.googleSyncConfig.authMethod,
+    });
+    setSyncMessage('Configuración avanzada guardada localmente.');
   };
 
   const handleExportLocal = () => {
@@ -246,11 +275,11 @@ export function EvolutionView({
         )}
       </div>
 
-      {/* Optional Google Account Sync (Drive & Health Connect / Google Fit) */}
+      {/* Frictionless 1-Tap Google Account & Drive Sync */}
       <div className="card stack-md">
         <div className="row-between">
           <div>
-            <span className="section-label">Sincronización opcional</span>
+            <span className="section-label">Sin códigos ni OAuth complejo</span>
             <h2 className="serif-h2">Google Drive y Health Connect</h2>
           </div>
           <span className="badge badge-sage">
@@ -258,70 +287,79 @@ export function EvolutionView({
           </span>
         </div>
 
-        <p style={{ margin: 0, fontSize: 12.5, color: '#575d53' }}>
-          No necesitas iniciar sesión para entrenar. Si deseas respaldar tu historial en Google Drive
-          o enviar sesiones a Health Connect / Google Fit, configura tu Client ID OAuth (ver{' '}
-          <span className="mono">GOOGLE_SETUP.md</span>).
+        <p style={{ margin: 0, fontSize: 13, color: '#575d53' }}>
+          Elige tu cuenta de Google del teléfono en 1 toque y guarda tu respaldo directo en{' '}
+          <strong>Google Drive</strong> (sin configurar Google Cloud ni pegar tokens).
         </p>
 
-        {db.googleSyncConfig.connectedEmail && (
-          <div className="card-sage" style={{ fontSize: 12.5 }}>
-            Cuenta configurada: <strong>{db.googleSyncConfig.connectedEmail}</strong>
-            {db.googleSyncConfig.lastDriveBackupAt && (
-              <div>
-                Último respaldo Drive:{' '}
-                {new Date(db.googleSyncConfig.lastDriveBackupAt).toLocaleString('es-ES')}
+        {db.googleSyncConfig.connectedEmail ? (
+          <div className="card-sage row-between" style={{ fontSize: 12.5 }}>
+            <div>
+              <div className="row" style={{ gap: 5, fontWeight: 700, color: '#28664b' }}>
+                <UserCheck size={15} /> {db.googleSyncConfig.connectedEmail}
               </div>
-            )}
+              {db.googleSyncConfig.lastDriveBackupAt && (
+                <div style={{ fontSize: 11.5, marginTop: 2 }}>
+                  Último respaldo:{' '}
+                  {new Date(db.googleSyncConfig.lastDriveBackupAt).toLocaleString('es-ES')}
+                </div>
+              )}
+            </div>
+            <button
+              className="icon-btn"
+              style={{ width: 34, height: 34 }}
+              onClick={handleUnlink}
+              aria-label="Desvincular cuenta"
+            >
+              <Unlink size={15} />
+            </button>
           </div>
+        ) : (
+          <button
+            className="btn btn-primary btn-block"
+            disabled={busy}
+            onClick={() => void handleOneTapGoogle()}
+          >
+            <UserCheck size={17} /> Elegir cuenta de Google del teléfono
+          </button>
         )}
 
         <div className="uni-grid">
-          <button className="btn btn-secondary btn-sm" disabled={busy} onClick={handleBackupDrive}>
-            <CloudUpload size={15} /> Respaldar Drive
+          <button
+            className="btn btn-secondary btn-sm"
+            disabled={busy}
+            onClick={() => void handleBackupDrive(false)}
+          >
+            <CloudUpload size={15} /> Guardar en Drive
           </button>
-          <button className="btn btn-secondary btn-sm" disabled={busy} onClick={handleRestoreDrive}>
+          <button
+            className="btn btn-secondary btn-sm"
+            disabled={busy}
+            onClick={() => void handleRestoreDrive()}
+          >
             <HardDriveDownload size={15} /> Restaurar Drive
           </button>
         </div>
 
-        <button className="btn btn-dark btn-sm btn-block" disabled={busy} onClick={handleHealthSync}>
-          <HeartPulse size={15} /> Sincronizar Health Connect / Google Fit
-        </button>
+        <label className="toggle-row" style={{ cursor: 'pointer', padding: '8px 12px' }}>
+          <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+            Auto-respaldar al terminar cada rutina
+          </span>
+          <input
+            type="checkbox"
+            checked={db.googleSyncConfig.autoBackupDrive}
+            onChange={(e) => onUpdateGoogleConfig({ autoBackupDrive: e.target.checked })}
+            style={{ width: 18, height: 18, accentColor: '#28664b' }}
+          />
+        </label>
 
         <button
-          className="btn btn-ghost btn-sm btn-block"
-          onClick={() => setShowOAuthConfig((v) => !v)}
+          className="btn btn-dark btn-sm btn-block"
+          disabled={busy}
+          onClick={() => void handleHealthSync()}
         >
-          {showOAuthConfig ? 'Ocultar configuración OAuth' : 'Configurar credenciales Google OAuth'}
+          <HeartPulse size={15} /> Sincronizar Health Connect / Google Fit
         </button>
-
-        {showOAuthConfig && (
-          <div className="card-sand stack-sm">
-            <input
-              className="input"
-              placeholder="Correo Google (etiqueta personal)"
-              value={emailInput}
-              onChange={(e) => setEmailInput(e.target.value)}
-            />
-            <input
-              className="input mono"
-              placeholder="OAuth Client ID de Google Cloud"
-              value={clientIdInput}
-              onChange={(e) => setClientIdInput(e.target.value)}
-            />
-            <input
-              type="password"
-              className="input mono"
-              placeholder="Token OAuth de sesión (solo local)"
-              value={tokenInput}
-              onChange={(e) => setTokenInput(e.target.value)}
-            />
-            <button className="btn btn-primary btn-sm" onClick={handleSaveGoogleConfig}>
-              Guardar en dispositivo
-            </button>
-          </div>
-        )}
 
         <div style={{ borderTop: '1px solid #ddd6c7', paddingTop: 10 }} className="uni-grid">
           <button className="btn btn-ghost btn-sm" onClick={handleExportLocal}>
@@ -337,6 +375,35 @@ export function EvolutionView({
             />
           </label>
         </div>
+
+        {/* Optional advanced Web OAuth collapsed cleanly */}
+        <details className="advanced-panel" style={{ borderTop: '1px solid #eae4d7', paddingTop: 4 }}>
+          <summary>▸ Opciones avanzadas (Web OAuth / Google Cloud)</summary>
+          <div className="card-sand stack-sm" style={{ marginTop: 6 }}>
+            <input
+              className="input"
+              placeholder="Correo Google (etiqueta)"
+              value={emailInput}
+              onChange={(e) => setEmailInput(e.target.value)}
+            />
+            <input
+              className="input mono"
+              placeholder="OAuth Client ID (opcional)"
+              value={clientIdInput}
+              onChange={(e) => setClientIdInput(e.target.value)}
+            />
+            <input
+              type="password"
+              className="input mono"
+              placeholder="Token OAuth de sesión (opcional)"
+              value={tokenInput}
+              onChange={(e) => setTokenInput(e.target.value)}
+            />
+            <button className="btn btn-secondary btn-sm" onClick={handleSaveAdvancedOAuth}>
+              Guardar OAuth avanzado
+            </button>
+          </div>
+        </details>
 
         {syncMessage && (
           <div className="card-terracotta" style={{ fontSize: 12.5 }}>

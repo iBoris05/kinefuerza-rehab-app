@@ -84,8 +84,9 @@ describe('Pain & Fatigue Check-in Safety Engine', () => {
     expect(res.action).toBe('deload');
     expect(res.reduceSetsBy).toBe(1);
 
+    const casaFase2 = DEFAULT_ROUTINES.find((r) => r.id === 'casa_fase_2')!;
     const { items, substitutedMap } = applyDeloadToItems(
-      DEFAULT_ROUTINES[1].items,
+      casaFase2.items,
       PRELOADED_EXERCISES,
       res.reduceSetsBy,
       checkIn

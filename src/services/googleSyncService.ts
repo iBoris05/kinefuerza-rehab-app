@@ -22,17 +22,47 @@ export interface HealthConnectBridge {
   openSettings?: () => Promise<void>;
 }
 
+export interface NativeSyncBridge {
+  pickGoogleAccount: () => Promise<{ connected: boolean; email: string | null; message?: string }>;
+  saveBackupToDrive: (payload: {
+    json: string;
+    forcePicker: boolean;
+  }) => Promise<{
+    success: boolean;
+    autoSaved?: boolean;
+    uri?: string;
+    message: string;
+  }>;
+  openBackupFromDrive: () => Promise<{
+    success: boolean;
+    json?: string;
+    uri?: string;
+    message: string;
+  }>;
+  unlinkAccount?: () => Promise<{ unlinked: boolean }>;
+}
+
 export interface SyncTransport {
   fetch: (url: string, init?: RequestInit) => Promise<SyncHttpResponse>;
   healthBridge?: HealthConnectBridge;
+  nativeSyncBridge?: NativeSyncBridge;
 }
 
 export interface DriveSyncResult {
   success: boolean;
   fileId?: string;
+  uri?: string;
+  autoSaved?: boolean;
   timestamp: string;
   message: string;
   restoredDatabase?: AppDatabase;
+}
+
+export interface OneTapAccountResult {
+  connected: boolean;
+  email: string | null;
+  authMethod: 'android_native' | 'oauth_web' | 'none';
+  message: string;
 }
 
 export interface HealthSyncResult {
@@ -45,12 +75,147 @@ export interface HealthSyncResult {
 
 function getDefaultTransport(): SyncTransport {
   const cap = (globalThis as unknown as {
-    Capacitor?: { Plugins?: { HealthConnectBridge?: HealthConnectBridge } };
+    Capacitor?: {
+      Plugins?: {
+        HealthConnectBridge?: HealthConnectBridge;
+        NativeSyncBridge?: NativeSyncBridge;
+      };
+    };
   }).Capacitor;
 
   return {
     fetch: (url, init) => fetch(url, init) as Promise<SyncHttpResponse>,
     healthBridge: cap?.Plugins?.HealthConnectBridge,
+    nativeSyncBridge: cap?.Plugins?.NativeSyncBridge,
+  };
+}
+
+export async function connectGoogleOneTap(
+  transport: SyncTransport = getDefaultTransport()
+): Promise<OneTapAccountResult> {
+  if (transport.nativeSyncBridge) {
+    try {
+      const res = await transport.nativeSyncBridge.pickGoogleAccount();
+      if (res.connected && res.email) {
+        return {
+          connected: true,
+          email: res.email,
+          authMethod: 'android_native',
+          message: `Cuenta vinculada: ${res.email}. Ya puedes guardar y restaurar en Google Drive con 1 toque.`,
+        };
+      }
+      return {
+        connected: false,
+        email: null,
+        authMethod: 'none',
+        message: res.message ?? 'Selección de cuenta cancelada.',
+      };
+    } catch {
+      return {
+        connected: false,
+        email: null,
+        authMethod: 'none',
+        message: 'No se pudo abrir el selector de cuentas de Android.',
+      };
+    }
+  }
+
+  return {
+    connected: false,
+    email: null,
+    authMethod: 'none',
+    message:
+      'En el APK de Android se abre automáticamente el selector de cuentas de Google de tu teléfono. En web puedes escribir tu correo etiqueta abajo o usar respaldo JSON.',
+  };
+}
+
+export async function saveBackupOneTap(
+  db: AppDatabase,
+  forcePicker = false,
+  transport: SyncTransport = getDefaultTransport()
+): Promise<DriveSyncResult> {
+  const now = new Date().toISOString();
+
+  // 1. Native Android 1-tap Google Drive Document Provider (no OAuth token needed!)
+  if (transport.nativeSyncBridge) {
+    try {
+      const json = exportDatabaseJson(db);
+      const res = await transport.nativeSyncBridge.saveBackupToDrive({ json, forcePicker });
+      return {
+        success: res.success,
+        uri: res.uri,
+        autoSaved: res.autoSaved,
+        timestamp: now,
+        message: res.message,
+      };
+    } catch {
+      return {
+        success: false,
+        timestamp: now,
+        message: 'No se pudo guardar en Google Drive ahora. Tu historial local sigue intacto.',
+      };
+    }
+  }
+
+  // 2. If Web OAuth token exists, use Google Drive v3 REST API
+  if (db.googleSyncConfig.accessToken?.trim()) {
+    return backupToGoogleDrive(db, db.googleSyncConfig.accessToken, transport);
+  }
+
+  // 3. Browser fallback: download JSON file cleanly
+  return {
+    success: false,
+    timestamp: now,
+    message:
+      'En el APK de Android este botón abre Google Drive directo. En el navegador usa "Exportar JSON" para guardarlo.',
+  };
+}
+
+export async function restoreBackupOneTap(
+  db: AppDatabase,
+  transport: SyncTransport = getDefaultTransport()
+): Promise<DriveSyncResult> {
+  const now = new Date().toISOString();
+
+  if (transport.nativeSyncBridge) {
+    try {
+      const res = await transport.nativeSyncBridge.openBackupFromDrive();
+      if (!res.success || !res.json) {
+        return {
+          success: false,
+          timestamp: now,
+          message: res.message || 'No se seleccionó ningún archivo de respaldo.',
+        };
+      }
+      const restoredDatabase = importDatabaseJson(res.json);
+      return {
+        success: true,
+        uri: res.uri,
+        timestamp: now,
+        message: `Respaldo restaurado desde Google Drive (${restoredDatabase.sessions.length} sesiones).`,
+        restoredDatabase,
+      };
+    } catch (err) {
+      return {
+        success: false,
+        timestamp: now,
+        message:
+          err instanceof Error
+            ? err.message
+            : 'El archivo seleccionado no es un respaldo válido de KineFuerza.',
+      };
+    }
+  }
+
+  if (db.googleSyncConfig.accessToken?.trim()) {
+    return restoreFromGoogleDrive(db.googleSyncConfig.accessToken, transport);
+  }
+
+  return {
+    success: false,
+    timestamp: now,
+    message:
+      'En el APK de Android este botón abre Google Drive directo. En el navegador usa "Importar JSON".',
   };
 }
 
@@ -71,8 +236,6 @@ export async function backupToGoogleDrive(
 
   try {
     const headers = { Authorization: `Bearer ${accessToken.trim()}` };
-
-    // 1. Check if backup file already exists in Drive appDataFolder
     const searchUrl =
       `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=` +
       encodeURIComponent(`name='${DRIVE_BACKUP_FILENAME}' and trashed=false`) +
@@ -117,7 +280,6 @@ export async function backupToGoogleDrive(
       };
     }
 
-    // Create new multipart file inside appDataFolder
     const boundary = 'kinefuerza_drive_boundary_v1';
     const metadata = JSON.stringify({
       name: DRIVE_BACKUP_FILENAME,
@@ -252,7 +414,6 @@ export async function syncWorkoutToHealth(
     new Date(session.completedAt).getTime()
   );
 
-  // 1. Prefer native Android Health Connect bridge when inside the APK
   if (transport.healthBridge) {
     try {
       const avail = await transport.healthBridge.isAvailable();
@@ -279,7 +440,6 @@ export async function syncWorkoutToHealth(
     }
   }
 
-  // 2. Fallback to Google Fit REST Sessions API when OAuth token is provided
   if (accessToken && accessToken.trim()) {
     try {
       const endpoint = `https://www.googleapis.com/fitness/v1/users/me/sessions/${encodeURIComponent(session.id)}`;
@@ -289,10 +449,10 @@ export async function syncWorkoutToHealth(
         description: `Entrenamiento guiado (${session.environment}). Simetría: ${session.symmetryScore ?? 'N/A'}%.`,
         startTimeMillis,
         endTimeMillis,
-        activityType: 80, // Strength training
+        activityType: 80,
         application: {
           name: 'KineFuerza',
-          version: '1.0.0',
+          version: '1.1.0',
         },
       };
       const res = await transport.fetch(endpoint, {
@@ -337,7 +497,7 @@ export async function syncWorkoutToHealth(
     channel: 'local_pending',
     timestamp: now,
     message:
-      'Guardado localmente. Para sincronizar con Google Fit / Health Connect, configura tu cuenta Google o abre Health Connect en Android.',
+      'Guardado localmente. Para sincronizar con Health Connect, instálalo desde Play Store y toca este botón.',
     syncedCount: 0,
   };
 }

@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { createInitialDatabase } from '../services/storageService';
 import {
   backupToGoogleDrive,
+  connectGoogleOneTap,
+  restoreBackupOneTap,
   restoreFromGoogleDrive,
+  saveBackupOneTap,
   syncWorkoutToHealth,
   type SyncHttpResponse,
   type SyncTransport,
@@ -117,5 +120,38 @@ describe('Google Drive & Health Connect / Google Fit Sync (mocked transports)', 
     expect(res.success).toBe(true);
     expect(res.channel).toBe('google_fit_rest');
     expect(fetchMock.mock.calls[0][0]).toContain('fitness/v1/users/me/sessions/sess_sync_1');
+  });
+
+  it('connects Google account and saves/restores Drive backup in 1 tap via native Android bridge', async () => {
+    const db = createInitialDatabase();
+    db.sessions = [sampleSession];
+    const nativeSyncBridge = {
+      pickGoogleAccount: vi.fn().mockResolvedValue({ connected: true, email: 'boris@gmail.com' }),
+      saveBackupToDrive: vi.fn().mockResolvedValue({
+        success: true,
+        autoSaved: true,
+        uri: 'content://com.google.android.apps.docs.storage/document/123',
+        message: 'Respaldo actualizado automáticamente en Google Drive.',
+      }),
+      openBackupFromDrive: vi.fn().mockResolvedValue({
+        success: true,
+        json: JSON.stringify(db),
+        uri: 'content://com.google.android.apps.docs.storage/document/123',
+        message: 'Leído desde Drive.',
+      }),
+    };
+
+    const transport: SyncTransport = { fetch: vi.fn(), nativeSyncBridge };
+    const acc = await connectGoogleOneTap(transport);
+    expect(acc.connected).toBe(true);
+    expect(acc.email).toBe('boris@gmail.com');
+
+    const saveRes = await saveBackupOneTap(db, false, transport);
+    expect(saveRes.success).toBe(true);
+    expect(saveRes.autoSaved).toBe(true);
+
+    const restoreRes = await restoreBackupOneTap(db, transport);
+    expect(restoreRes.success).toBe(true);
+    expect(restoreRes.restoredDatabase?.sessions).toHaveLength(1);
   });
 });

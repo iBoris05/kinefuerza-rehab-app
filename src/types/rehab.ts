@@ -148,6 +148,78 @@ export interface ActiveWorkoutDraft {
   restEndsAt: number | null;
 }
 
+export type CalendarTrackMode = 'auto_progresivo' | 'solo_casa' | 'transicion_gym';
+
+export interface CalendarDayOverride {
+  type: 'routine' | 'mobility' | 'rest' | 'postponed';
+  routineId?: string;
+  note?: string;
+}
+
+export interface CalendarConfig {
+  startDate: string; // YYYY-MM-DD local
+  trainingDays: number[]; // 0=Dom..6=Sáb
+  includeMobilityDays: boolean;
+  trackMode: CalendarTrackMode;
+  dayOverrides: Record<string, CalendarDayOverride>;
+}
+
+export interface ReminderConfig {
+  enabled: boolean;
+  workoutTime: string; // "HH:mm"
+  daysOfWeek: number[]; // 0=Dom..6=Sáb
+  postureEnabled: boolean;
+  postureTime: string; // "HH:mm"
+  permissionGranted: boolean;
+}
+
+export type CoachAction =
+  | { type: 'start_routine'; routineId: string; label: string }
+  | { type: 'switch_today_mobility'; label: string }
+  | { type: 'postpone_today'; label: string }
+  | {
+      type: 'swap_exercise_in_routine';
+      routineId: string;
+      fromExerciseId: string;
+      toExerciseId: string;
+      label: string;
+    }
+  | { type: 'set_training_days'; days: number[]; label: string }
+  | { type: 'open_exercise_guide'; exerciseId: string; label: string }
+  | { type: 'enable_reminders'; time: string; label: string };
+
+export interface CoachChatMessage {
+  id: string;
+  role: 'bot' | 'user';
+  text: string;
+  tag?:
+    | 'seguridad'
+    | 'sustitucion'
+    | 'tecnica'
+    | 'progresion'
+    | 'calendario'
+    | 'ia_gemini'
+    | 'general';
+  engine?: 'local' | 'gemini';
+  actions?: CoachAction[];
+  timestamp: string;
+}
+
+export interface CoachMemory {
+  lastZone: BodyZone | null;
+  lastPainLevel: number | null;
+  lastTopic: string | null;
+  lastExerciseId: string | null;
+}
+
+export interface AiCoachConfig {
+  geminiApiKey: string;
+  preferGemini: boolean;
+  model: string;
+  memory: CoachMemory;
+  chatHistory: CoachChatMessage[];
+}
+
 export interface GoogleSyncConfig {
   clientId: string;
   connectedEmail: string | null;
@@ -155,6 +227,10 @@ export interface GoogleSyncConfig {
   lastDriveBackupAt: string | null;
   lastHealthSyncAt: string | null;
   driveFileId: string | null;
+  nativeDriveLinked: boolean;
+  nativeDriveUri: string | null;
+  autoBackupDrive: boolean;
+  authMethod: 'none' | 'android_native' | 'oauth_web';
 }
 
 export interface AppDatabase {
@@ -164,6 +240,9 @@ export interface AppDatabase {
   sessions: WorkoutSession[];
   activeDraft: ActiveWorkoutDraft | null;
   googleSyncConfig: GoogleSyncConfig;
+  calendarConfig: CalendarConfig;
+  reminderConfig: ReminderConfig;
+  aiCoachConfig: AiCoachConfig;
   disclaimerAcceptedAt: string | null;
 }
 

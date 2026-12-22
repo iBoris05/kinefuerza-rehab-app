@@ -1,91 +1,156 @@
 import { useEffect, useState } from 'react';
-import { Send, ShieldCheck, Video } from 'lucide-react';
 import {
-  askOfflineAssistant,
-  QUICK_ASSISTANT_PROMPTS,
-  type AssistantContext,
-} from '../services/assistantEngine';
-import type { Exercise } from '../types/rehab';
-
-interface ChatMessage {
-  id: string;
-  role: 'bot' | 'user';
-  text: string;
-  tag?: string;
-  suggestedExerciseId?: string;
-}
+  ExternalLink,
+  KeyRound,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  askCoach,
+  createInitialCoachMemory,
+  createWelcomeCoachMessage,
+  QUICK_COACH_PROMPTS,
+  type SmartCoachContext,
+} from '../services/smartCoachEngine';
+import type { AiCoachConfig, CoachAction } from '../types/rehab';
 
 interface Props {
-  context: AssistantContext;
+  context: SmartCoachContext;
+  aiConfig: AiCoachConfig;
   initialPrompt: string | null;
   onConsumeInitialPrompt: () => void;
-  onOpenExerciseGuide: (exercise: Exercise) => void;
+  onUpdateAiConfig: (patch: Partial<AiCoachConfig>) => void;
+  onExecuteAction: (action: CoachAction) => void;
 }
 
 export function AssistantView({
   context,
+  aiConfig,
   initialPrompt,
   onConsumeInitialPrompt,
-  onOpenExerciseGuide,
+  onUpdateAiConfig,
+  onExecuteAction,
 }: Props) {
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'welcome',
-      role: 'bot',
-      tag: 'general',
-      text:
-        'Hola. Soy tu asistente offline de KineFuerza (sin APIs externas).\n' +
-        'Conozco tu perfil: rodilla derecha sensible, cadena derecha, cuidado lumbar (sin flexiones agresivas), fatiga compensatoria izquierda y tu transición Casa → Gym.\n\n' +
-        'Pregúntame lo que necesites o toca una sugerencia abajo.',
-    },
-  ]);
   const [input, setInput] = useState('');
+  const [thinking, setThinking] = useState(false);
+  const [showGeminiModal, setShowGeminiModal] = useState(false);
+  const [keyDraft, setKeyDraft] = useState(aiConfig.geminiApiKey);
+  const [preferDraft, setPreferDraft] = useState(aiConfig.preferGemini);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
-  const sendQuery = (raw: string) => {
+  const sendQuery = async (raw: string) => {
     const text = raw.trim();
-    if (!text) return;
-    const reply = askOfflineAssistant(text, context);
-    const now = Date.now();
-    setMessages((prev) => [
-      ...prev,
-      { id: `u_${now}`, role: 'user', text },
-      {
-        id: `b_${now + 1}`,
-        role: 'bot',
-        text: reply.text,
-        tag: reply.tag,
-        suggestedExerciseId: reply.suggestedExerciseId,
-      },
-    ]);
+    if (!text || thinking) return;
+
+    const userMsg = {
+      id: `u_${Date.now()}`,
+      role: 'user' as const,
+      text,
+      timestamp: new Date().toISOString(),
+    };
+    const nextHistoryWithUser = [...aiConfig.chatHistory, userMsg];
+    onUpdateAiConfig({ chatHistory: nextHistoryWithUser });
     setInput('');
+    setThinking(true);
+
+    const res = await askCoach(text, context, {
+      ...aiConfig,
+      chatHistory: nextHistoryWithUser,
+    });
+
+    onUpdateAiConfig({
+      memory: res.nextMemory,
+      chatHistory: [...nextHistoryWithUser, res.message],
+    });
+    setThinking(false);
   };
 
   useEffect(() => {
     if (initialPrompt) {
-      sendQuery(initialPrompt);
+      void sendQuery(initialPrompt);
       onConsumeInitialPrompt();
     }
   }, [initialPrompt]);
+
+  const handleSaveGemini = () => {
+    onUpdateAiConfig({
+      geminiApiKey: keyDraft.trim(),
+      preferGemini: Boolean(preferDraft && keyDraft.trim()),
+    });
+    setShowGeminiModal(false);
+    setStatusNotice(
+      preferDraft && keyDraft.trim()
+        ? 'IA Gemini 2.5 Flash activada (con respaldo local si no hay internet).'
+        : 'Modo Coach Inteligente Local activo.'
+    );
+  };
+
+  const handleClearChat = () => {
+    onUpdateAiConfig({
+      memory: createInitialCoachMemory(),
+      chatHistory: [createWelcomeCoachMessage()],
+    });
+    setStatusNotice('Conversación reiniciada.');
+  };
+
+  const geminiLive = Boolean(aiConfig.preferGemini && aiConfig.geminiApiKey.trim());
 
   return (
     <div className="stack-md">
       <div className="stack-sm">
         <div className="row-between">
-          <span className="section-label">Reglas deterministas · 0 API keys</span>
           <span className="badge badge-sage">
-            <ShieldCheck size={12} /> Offline
+            {geminiLive ? <Sparkles size={12} /> : <ShieldCheck size={12} />}
+            {geminiLive ? 'Gemini 2.5 IA' : 'Coach Local'}
           </span>
+          <div className="row" style={{ gap: 6 }}>
+            <button
+              className="btn btn-secondary btn-sm"
+              style={{ minHeight: 34, fontSize: 12, padding: '4px 10px' }}
+              onClick={() => {
+                setKeyDraft(aiConfig.geminiApiKey);
+                setPreferDraft(aiConfig.preferGemini);
+                setShowGeminiModal(true);
+              }}
+            >
+              <KeyRound size={13} /> {geminiLive ? 'IA' : 'Potenciar con Gemini'}
+            </button>
+            <button
+              className="icon-btn"
+              style={{ width: 34, height: 34 }}
+              onClick={handleClearChat}
+              aria-label="Limpiar chat"
+            >
+              <Trash2 size={14} />
+            </button>
+          </div>
         </div>
-        <h1 className="serif-h1">Asistente de apoyo</h1>
+        <h1 className="serif-h1">Coach Inteligente</h1>
       </div>
+
+      {/* Live context banner */}
+      <div className="card-sand" style={{ fontSize: 12, color: '#575d53' }}>
+        <strong style={{ color: '#181a17' }}>Contexto activo:</strong> Semana{' '}
+        {context.todayPlan.weekNumber} · Hoy: {context.todayPlan.label} ·{' '}
+        {context.sessions.length} ses. registradas
+      </div>
+
+      {statusNotice && (
+        <div className="card-sage" style={{ fontSize: 12 }}>
+          {statusNotice}
+        </div>
+      )}
 
       {/* Quick prompt chips */}
       <div className="chip-scroll">
-        {QUICK_ASSISTANT_PROMPTS.map((prompt) => (
+        {QUICK_COACH_PROMPTS.map((prompt) => (
           <button
             key={prompt}
             className="quick-chip"
-            onClick={() => sendQuery(prompt)}
+            onClick={() => void sendQuery(prompt)}
           >
             {prompt}
           </button>
@@ -94,29 +159,41 @@ export function AssistantView({
 
       {/* Chat transcript */}
       <div className="chat-list" aria-live="polite">
-        {messages.map((msg) => {
-          const suggested = msg.suggestedExerciseId
-            ? context.exercises.find((e) => e.id === msg.suggestedExerciseId)
-            : undefined;
-          return (
-            <div
-              key={msg.id}
-              className={`bubble ${msg.role === 'user' ? 'bubble-user' : 'bubble-bot'}`}
-            >
-              {msg.text}
-              {suggested && (
-                <div style={{ marginTop: 10 }}>
+        {aiConfig.chatHistory.map((msg) => (
+          <div
+            key={msg.id}
+            className={`bubble ${msg.role === 'user' ? 'bubble-user' : 'bubble-bot'}`}
+          >
+            {msg.role === 'bot' && msg.engine && (
+              <div style={{ fontSize: 10, fontWeight: 700, color: '#6f756a', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                {msg.engine === 'gemini' ? 'Gemini 2.5 Flash · IA en vivo' : 'Coach Local · Memoria activa'}
+              </div>
+            )}
+            {msg.text.replace(/\*\*/g, '')}
+            {msg.actions && msg.actions.length > 0 && (
+              <div className="coach-action-list">
+                {msg.actions.map((action, idx) => (
                   <button
+                    key={idx}
                     className="btn btn-secondary btn-sm"
-                    onClick={() => onOpenExerciseGuide(suggested)}
+                    style={{ minHeight: 34, fontSize: 12 }}
+                    onClick={() => {
+                      onExecuteAction(action);
+                      setStatusNotice(`Acción aplicada: ${action.label}`);
+                    }}
                   >
-                    <Video size={14} color="#c4552d" /> Ver {suggested.shortName}
+                    {action.label}
                   </button>
-                </div>
-              )}
-            </div>
-          );
-        })}
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+        {thinking && (
+          <div className="bubble bubble-bot" style={{ fontStyle: 'italic', color: '#575d53' }}>
+            Analizando tu plan y molestias...
+          </div>
+        )}
       </div>
 
       {/* Composer */}
@@ -125,24 +202,84 @@ export function AssistantView({
         style={{ marginTop: 4 }}
         onSubmit={(e) => {
           e.preventDefault();
-          sendQuery(input);
+          void sendQuery(input);
         }}
       >
         <input
           className="input"
-          placeholder="Escribe tu duda (ej. me duele la rodilla)..."
+          placeholder="Cuéntame cómo sientes hoy tu rodilla o semana..."
           value={input}
           onChange={(e) => setInput(e.target.value)}
         />
         <button
           type="submit"
           className="btn btn-primary"
+          disabled={thinking}
           style={{ width: 50, padding: 0, flexShrink: 0 }}
           aria-label="Enviar pregunta"
         >
           <Send size={18} />
         </button>
       </form>
+
+      {/* Gemini 2.5 Flash Optional Modal */}
+      {showGeminiModal && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Configurar Gemini IA">
+          <div className="modal-sheet">
+            <div className="modal-header">
+              <div className="stack-sm">
+                <span className="section-label">IA conversacional opcional</span>
+                <h2 className="serif-h2">Potenciar con Gemini 2.5</h2>
+              </div>
+              <button className="icon-btn" onClick={() => setShowGeminiModal(false)}>
+                <X size={20} />
+              </button>
+            </div>
+
+            <p style={{ margin: 0, fontSize: 13.5, color: '#575d53' }}>
+              El Coach Local ya responde offline sobre tu calendario y dolor. Si quieres conversación
+              libre más natural, agrega una <strong>API key gratuita</strong> de Google AI Studio (se
+              guarda solo en tu teléfono y nunca se incluye en respaldos).
+            </p>
+
+            <a
+              href="https://aistudio.google.com/apikey"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-secondary btn-sm btn-block"
+            >
+              <ExternalLink size={14} /> Obtener clave gratis en Google AI Studio
+            </a>
+
+            <input
+              type="password"
+              className="input mono"
+              placeholder="AIzaSy..."
+              value={keyDraft}
+              onChange={(e) => setKeyDraft(e.target.value)}
+            />
+
+            <label className="toggle-row" style={{ cursor: 'pointer' }}>
+              <span style={{ fontSize: 13, fontWeight: 600 }}>Usar Gemini cuando haya internet</span>
+              <input
+                type="checkbox"
+                checked={preferDraft}
+                onChange={(e) => setPreferDraft(e.target.checked)}
+                style={{ width: 20, height: 20, accentColor: '#c4552d' }}
+              />
+            </label>
+
+            <div className="row">
+              <button className="btn btn-ghost" style={{ flex: 1 }} onClick={() => setShowGeminiModal(false)}>
+                Cancelar
+              </button>
+              <button className="btn btn-primary" style={{ flex: 1 }} onClick={handleSaveGemini}>
+                Guardar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

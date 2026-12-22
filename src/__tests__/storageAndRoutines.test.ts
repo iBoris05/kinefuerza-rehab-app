@@ -30,12 +30,13 @@ function makeMemoryStorage(): StorageAdapter {
 describe('Offline-first Persistence & Routine Editing', () => {
   it('edits sets/reps/rest, reorders exercises, and adds a custom physio exercise', () => {
     let db = createInitialDatabase();
+    const casa1Idx = db.routines.findIndex((r) => r.id === 'casa_fase_1');
     db = updateRoutineItem(db, 'casa_fase_1', 0, { sets: 4, repsOrSec: 20, restSec: 60 });
-    expect(db.routines[0].items[0]).toMatchObject({ sets: 4, repsOrSec: 20, restSec: 60 });
+    expect(db.routines[casa1Idx].items[0]).toMatchObject({ sets: 4, repsOrSec: 20, restSec: 60 });
 
-    const originalSecond = db.routines[0].items[1].exerciseId;
+    const originalSecond = db.routines[casa1Idx].items[1].exerciseId;
     db = reorderRoutineItem(db, 'casa_fase_1', 0, 1);
-    expect(db.routines[0].items[0].exerciseId).toBe(originalSecond);
+    expect(db.routines[casa1Idx].items[0].exerciseId).toBe(originalSecond);
 
     const custom: Exercise = {
       id: 'custom_physio_1',
@@ -67,7 +68,7 @@ describe('Offline-first Persistence & Routine Editing', () => {
       custom
     );
     expect(db.customExercises).toHaveLength(1);
-    expect(db.routines[0].items.some((i) => i.exerciseId === 'custom_physio_1')).toBe(true);
+    expect(db.routines[casa1Idx].items.some((i) => i.exerciseId === 'custom_physio_1')).toBe(true);
   });
 
   it('persists routines and in-progress workout draft across app restarts', () => {
@@ -102,13 +103,16 @@ describe('Offline-first Persistence & Routine Editing', () => {
     expect(reloaded.activeDraft?.currentExerciseIndex).toBe(1);
   });
 
-  it('strips OAuth access token when exporting portable JSON backup', () => {
+  it('strips OAuth access token and Gemini API key when exporting portable JSON backup', () => {
     const db = createInitialDatabase();
     db.googleSyncConfig.accessToken = 'secret-token-123';
+    db.aiCoachConfig.geminiApiKey = 'AIza-secret-gemini';
     const json = exportDatabaseJson(db);
     expect(json).not.toContain('secret-token-123');
+    expect(json).not.toContain('AIza-secret-gemini');
     const restored = importDatabaseJson(json);
     expect(restored.googleSyncConfig.accessToken).toBeNull();
+    expect(restored.aiCoachConfig.geminiApiKey).toBe('');
   });
 
   it('extracts YouTube video IDs from watch, youtu.be, embed, and raw ID strings', () => {

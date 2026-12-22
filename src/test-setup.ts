@@ -1,5 +1,9 @@
 import '@testing-library/jest-dom';
 
+if (typeof window !== 'undefined') {
+  window.scrollTo = () => {};
+}
+
 if (typeof window !== 'undefined' && (!window.localStorage || typeof window.localStorage.clear !== 'function')) {
   const store = new Map<string, string>();
   Object.defineProperty(window, 'localStorage', {

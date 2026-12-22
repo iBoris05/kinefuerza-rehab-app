@@ -45,41 +45,26 @@ try {
     deviceScaleFactor: 2,
   });
 
+  // 1. Plan & Monthly Calendar (Default Tab)
   await page.goto(baseUrl, { waitUntil: 'networkidle' });
   await page.waitForTimeout(350);
-  await page.screenshot({ path: path.join(OUT_DIR, 'screen_home_routines.png') });
+  await page.screenshot({ path: path.join(OUT_DIR, 'v11_plan_calendar.png') });
 
-  // Switch to Gym tab and open exercise guide modal
-  await page.getByRole('tab', { name: /Gym/i }).click();
+  // 2. Smart Coach IA with actionable recommendations
+  await page.getByRole('button', { name: /^Coach IA$/i }).click();
   await page.waitForTimeout(250);
-  await page.getByRole('button', { name: /Prensa guiada/i }).click();
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: path.join(OUT_DIR, 'screen_gym_routines.png') });
-  await page.getByRole('button', { name: /Entendido/i }).click();
+  await page.getByRole('button', { name: /rodilla derecha en 5\/10/i }).click();
+  await page.waitForTimeout(350);
+  await page.screenshot({ path: path.join(OUT_DIR, 'v11_coach_ia.png') });
 
-  // Go back to Home, start Casa 1 -> capture pre check-in modal
-  await page.getByRole('tab', { name: /En Casa/i }).click();
-  await page.getByRole('button', { name: /Iniciar sesión/i }).first().click();
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: path.join(OUT_DIR, 'screen_checkin_modal.png') });
-
-  // Confirm check-in -> active workout screen
-  await page.getByRole('button', { name: /Comenzar entrenamiento guiado/i }).click();
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: path.join(OUT_DIR, 'screen_active_workout.png') });
-
-  // Open offline assistant tab and ask about nerve pull
-  await page.getByRole('button', { name: /^Asistente$/i }).click();
-  await page.getByRole('button', { name: /nervio al bajar/i }).click();
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: path.join(OUT_DIR, 'screen_assistant_and_sync.png') });
-
-  // Also capture Evolution / Google Sync screen
+  // 3. Simplified 1-Tap Google Account & Drive Sync in Evolución
   await page.getByRole('button', { name: /^Evolución$/i }).click();
   await page.waitForTimeout(250);
-  await page.screenshot({ path: path.join(OUT_DIR, 'screen_evolution_sync.png') });
+  await page.evaluate(() => window.scrollTo(0, 520));
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: path.join(OUT_DIR, 'v11_google_onetap.png') });
 
-  console.log('SCREENSHOTS_CAPTURED_OK');
+  console.log('V11_SCREENSHOTS_OK');
 } finally {
   await browser.close();
   server.close();
