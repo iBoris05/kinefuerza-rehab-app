@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+android/app/build/
+android/build/
+android/.gradle/
+android/capacitor-cordova-android-plugins/build/
+android/local.properties
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
+
+# Local verification artifacts
+*.png
+
+# Optional standalone APK copy (uploaded as GitHub Release asset)
+KineFuerza-Android.apk
+
+# Secrets / local env
+.env
+.env.*
+*.keystore
+*.jks
+google-services.json

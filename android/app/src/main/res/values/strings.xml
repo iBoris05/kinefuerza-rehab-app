@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">KineFuerza</string>
+    <string name="title_activity_main">KineFuerza</string>
+    <string name="package_name">com.kinefuerza.rehab</string>
+    <string name="custom_url_scheme">com.kinefuerza.rehab</string>
+</resources>
